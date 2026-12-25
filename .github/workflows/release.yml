@@ -1,0 +1,94 @@
+name: Release pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Security tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -v
+
+  scan:
+    name: Static code scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install bandit
+      - run: bandit -r app -ll
+
+  build:
+    name: Build and fingerprint
+    if: github.event_name == 'push'
+    needs: [test, scan]
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.fingerprint.outputs.release }}
+      digest: ${{ steps.fingerprint.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: SHA-256 digest
+        id: fingerprint
+        run: |
+          mkdir -p dist
+          release=$(python3 -c "from app.version import RELEASE; print(RELEASE)")
+          file="atlasai-retrieval-${release}.tar.gz"
+          git archive --format=tar.gz -o "dist/$file" HEAD app requirements.txt
+          cd dist && sha256sum "$file" | tee SHA256SUMS
+          digest=$(cut -d' ' -f1 SHA256SUMS)
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Build record: $release"
+            echo "**SHA-256** \`$digest\`"
+            echo ""
+            echo "**Commit** \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: atlasai-retrieval
+          path: dist/
+
+  deploy:
+    name: Deploy to production
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: atlasai-retrieval
+      - name: Verify fingerprint before release
+        run: sha256sum --check SHA256SUMS
+      - name: Publish release record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: ${{ needs.build.outputs.release }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          if ! gh release view "$RELEASE" >/dev/null 2>&1; then
+            gh release create "$RELEASE" *.tar.gz SHA256SUMS \
+              --target "$GITHUB_SHA" --title "$RELEASE" \
+              --notes "Deployed to production (simulated). SHA-256: $DIGEST"
+          fi
+          {
+            echo "## Deployed $RELEASE to production"
+            echo "**SHA-256** \`$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"

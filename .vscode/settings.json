@@ -1,0 +1,8 @@
+{
+  "editor.fontSize": 20,
+  "editor.minimap.enabled": false,
+  "terminal.integrated.fontSize": 20,
+  "breadcrumbs.enabled": false,
+  "editor.inlineSuggest.enabled": false,
+  "workbench.startupEditor": "none"
+}
